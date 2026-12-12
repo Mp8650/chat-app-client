@@ -1,53 +1,51 @@
-import React, {useContext,useState, useEffect} from 'react';
-import {ChatContext} from '../../context/ChatContext';
-import {AuthContext} from '../../context/AuthContext';
+import { mediaUrl } from '../lib/media';
+import { useContext, useState, useRef, useEffect } from 'react';
+import { ChatContext } from '../../context/ChatContext';
+import { AuthContext } from '../../context/AuthContext';
+import Avatar from './Avatar';
+import Icon from './Icon';
+import { DISAPPEARING_OPTIONS } from '../lib/chat';
 
-import assets,{imagesDummyData} from '../assets/assets';
-
-function RightSidebar() {
-        
-    const { selectedUser, messages } = useContext(ChatContext)
-    const {logout, onlineUsers} = useContext(AuthContext)
-    const [msgImages, setMsgImages] = useState([])
-    // get all the images from the messages and set them to state
-    useEffect(()=>{
-        setMsgImages(
-            messages.filter(msg=> msg.image).map(msg=> msg.image)
-        )
-    },[messages])
-
-
-    return selectedUser && (
-        <div className={`bg-[#8185B2]/10 text-white w-full relative overflow-y-scroll ${selectedUser ? "max-md:hidden" : ""}`}>
-            <div className='pt-16 flex flex-col items-center gap-2 text-xs font-light mx-auto'>
-
-            <img src={selectedUser?.profilePic || assets.avatar_icon} alt=""
-            className='w-20 aspect-[1/1] rounded-full' />
-            <h1 className='px-10 text-xl font-medium mx-auto flex items-center gap-2'>
-                {onlineUsers.includes(selectedUser._id) && <p className='px-2 h-2 
-                rounded-full bg-green-500'></p>}
-                {selectedUser.fullName}
-                </h1>
-                <p className="px-10 ms-auto">{selectedUser.bio}</p>
-                </div>
-                <hr className="border-[#ffffff50] my-4"/>
-                <div className="px-5 text-xs">
-                    <p>Media</p>
-                    <div className='mt-2 max-h-[200px] overflow-y-scroll grid-cols-2 gap-4 opaity-80'>
-                        {msgImages.map((url,index)=>(
-                            <div key={index} onClick={()=>window.open(url)}
-                            className="cursor-pointer rounded">
-                                <img src={url} alt="" className='h-full rounded-md'/>
-                                </div>
-                        ))}
-
-                    </div>
-
-                </div>
-                <button onClick={()=> logout()} className="absolute bottom-5 left-1/2 transform -translate-x-1/2 bg-gradient-to-r from-purple-400 to-violet-600 text-white border-none text-sm font-light py-2 px-20 rounded-full cursor-pointer">
-                    Logout
-                </button>
-        </div>
-    )
-};
-export default RightSidebar;
+export default function RightSidebar({ onClose, onViewPhoto, modal = false }) {
+  const { selectedUser, messages, hasMore, disappearingMode, settingsLoaded, updateDisappearingMode } = useContext(ChatContext);
+  const [saving, setSaving] = useState(false);
+  const panel = useRef(null);
+  const closeButton = useRef(null);
+  useEffect(() => {
+    if (!modal) return;
+    const previous = document.activeElement;
+    closeButton.current?.focus();
+    const keydown = event => {
+      if (event.target.closest?.('.photo-viewer')) return;
+      if (event.key === 'Escape') { event.preventDefault(); onClose(); }
+      if (event.key !== 'Tab') return;
+      const items = [...panel.current.querySelectorAll('button, input, a[href]')].filter(element => !element.matches(':disabled') && element.getClientRects().length);
+      const first = items[0], last = items.at(-1);
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+    };
+    document.addEventListener('keydown', keydown);
+    return () => { document.removeEventListener('keydown', keydown); if (previous?.isConnected) previous.focus(); };
+  }, [modal, onClose]);
+  const { onlineUsers } = useContext(AuthContext);
+  const images = messages.filter(message => message.image && !message.isUnsent);
+  return <aside className="details-panel" ref={panel} role={modal ? 'dialog' : undefined} aria-modal={modal || undefined} aria-label="Conversation details">
+    <header><h2>Details</h2><button className="icon-button" ref={closeButton} aria-label="Close details" onClick={onClose}><Icon name="close" /></button></header>
+    <div className="details-profile"><Avatar user={selectedUser} size={88} online={onlineUsers.includes(selectedUser._id)} /><h2>{selectedUser.fullName}</h2><span>{onlineUsers.includes(selectedUser._id) ? 'Active now' : 'Offline'}</span><p>{selectedUser.bio || 'No bio yet.'}</p></div>
+    <div className="details-section disappearing-settings">
+      <h3><span className="disappearing-heading"><Icon name="timer" size={18} />Disappearing messages</span></h3>
+      <p>Choose when new messages disappear for both people.</p>
+      <fieldset disabled={saving || !settingsLoaded} aria-label="Disappearing messages timer">
+        {DISAPPEARING_OPTIONS.map(option => <label className={disappearingMode === option.value ? 'checked' : ''} key={option.value}>
+          <input type="radio" name="disappearing-mode" value={option.value} checked={disappearingMode === option.value} onChange={async () => { setSaving(true); await updateDisappearingMode(option.value); setSaving(false); }} />
+          <span><strong>{option.label}</strong><small>{option.description}</small></span>
+        </label>)}
+      </fieldset>
+      <small className="disappearing-note" role="status">{saving ? 'Updating for both people…' : 'Changes apply to new messages. Earlier disappearing messages keep their timer.'}</small>
+    </div>
+    <div className="details-section"><h3>Shared photos<span>{images.length}</span></h3>{hasMore && <p className="muted-text">Load earlier messages to see older photos.</p>}
+      {images.length ? <div className="media-grid">{images.map(message => <button type="button" className="photo-thumbnail" aria-label="View shared photo" key={message._id} onClick={() => onViewPhoto(message._id)}><img src={mediaUrl(message.image)} alt="Shared photo" loading="lazy" /></button>)}</div> : <div className="media-empty"><Icon name="image" size={28} /><p>Photos you share will appear here.</p></div>}
+    </div>
+    <div className="details-tip"><Icon name="heart" size={18} /><p>Double-click a message to react with a heart. Open its options for more reactions.</p></div>
+  </aside>;
+}

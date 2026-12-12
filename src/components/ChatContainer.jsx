@@ -1,299 +1,168 @@
-import React,{useState,useEffect,useRef,useContext} from 'react';
-import assets, {messagesDummyData} from '../assets/assets';
-//import {formatMessageTime} from '../lib/utils';
+import { useState, useEffect, useLayoutEffect, useRef, useContext, Fragment } from 'react';
 import { ChatContext } from '../../context/ChatContext';
 import { AuthContext } from '../../context/AuthContext';
+import { dateLabel, readImage, REACTIONS, disappearingOption, imageDataSize, formatFileSize } from '../lib/chat';
 import toast from 'react-hot-toast';
+import Avatar from './Avatar';
+import Icon from './Icon';
+import MessageBubble from './MessageBubble';
 
-
-function ChatContainer(){
-
-  const { messages, selectedUser, setSelectedUser, sendMessage, getMessages } = useContext(ChatContext)
-  const { authUser, onlineUsers} = useContext(AuthContext)
-  const scrollEnd = useRef()
+export default function ChatContainer({ showDetails, onToggleDetails, onCompose, onViewPhoto, inert }) {
+  const { messages, selectedUser, setSelectedUser, sendMessage, getMessages, loading, error, hasMore, typingUsers, editMessage, disappearingMode } = useContext(ChatContext);
+  const { authUser, onlineUsers, socket, connectionStatus } = useContext(AuthContext);
   const [input, setInput] = useState('');
+  const [attachment, setAttachment] = useState(null);
+  const [reply, setReply] = useState(null);
+  const [editing, setEditing] = useState(null);
+  const [sending, setSending] = useState(false);
+  const [readingImage, setReadingImage] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(null);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const viewport = useRef(null);
+  const textarea = useRef(null);
+  const fileInput = useRef(null);
+  const typingTimer = useRef(null);
+  const lastTyping = useRef(0);
+  const nearBottom = useRef(true);
+  const previousHeight = useRef(null);
+  const previousCount = useRef(0);
+  const mounted = useRef(true);
+  const peerId = selectedUser?._id;
+  const typing = typingUsers[peerId] > Date.now();
+  const online = onlineUsers.includes(peerId);
 
-  const handleSendMessage = async (e)=> {
-    e.preventDefault();
-    if(input.trim() === "") return null;
-    await sendMessage({text: input.trim()});
-    setInput("")
-  }
+  useEffect(() => {
+    mounted.current = true;
+    if (peerId) getMessages(peerId);
+    return () => { mounted.current = false; };
+  }, [peerId, getMessages]);
 
-  // Handle sending an image
-  const handleSendImage = async (e)=> {
-    const file = e.target.files[0];
-    if(!file || !file.type.startsWith("image/")) {
-        toast.error("select an image file")
-        return;
+  useEffect(() => () => {
+    clearTimeout(typingTimer.current);
+    if (peerId) socket?.emit('typing', { receiverId: peerId, isTyping: false });
+  }, [socket, peerId]);
+
+  useLayoutEffect(() => {
+    const element = viewport.current;
+    if (!element) return;
+    if (previousHeight.current !== null && !loading) {
+      element.scrollTop += element.scrollHeight - previousHeight.current;
+      previousHeight.current = null;
+    } else if (nearBottom.current || previousCount.current === 0) {
+      element.scrollTop = element.scrollHeight;
     }
-    const reader = new FileReader();
-    reader.onloadend = async ()=> {
-        await sendMessage({image: reader.result})
-        e.target.value = ""
+    previousCount.current = messages.length;
+  }, [messages, typing, loading]);
+
+  useEffect(() => {
+    const element = viewport.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => {
+      if (nearBottom.current) element.scrollTop = element.scrollHeight;
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [peerId]);
+
+  const stopTyping = () => {
+    clearTimeout(typingTimer.current);
+    socket?.emit('typing', { receiverId: peerId, isTyping: false });
+    lastTyping.current = 0;
+  };
+  const changeInput = value => {
+    setInput(value);
+    if (!value.trim() || editing) { stopTyping(); return; }
+    if (Date.now() - lastTyping.current > 1000) {
+      socket?.emit('typing', { receiverId: peerId, isTyping: true });
+      lastTyping.current = Date.now();
     }
-    reader.readAsDataURL(file)
-  }
-
-  useEffect(()=>{
-    if(selectedUser){
-        getMessages (selectedUser._id)
+    clearTimeout(typingTimer.current);
+    typingTimer.current = setTimeout(stopTyping, 1800);
+  };
+  const send = async event => {
+    event?.preventDefault();
+    if (sending || readingImage || (!input.trim() && !attachment)) return;
+    if (currentReply?.isUnsent || currentReply?.isUnavailable) { setReply(null); toast.error('This message is no longer available. Choose another message to reply to.'); return; }
+    setSending(true);
+    setUploadProgress(attachment ? 0 : null);
+    stopTyping();
+    const success = editing ? await editMessage(editing._id, input.trim())
+      : await sendMessage({ text: input.trim(), image: attachment?.dataUrl, replyTo: reply?._id }, peerId, attachment ? event => {
+        if (mounted.current && event.total) setUploadProgress(Math.min(100, Math.round(event.loaded / event.total * 100)));
+      } : undefined);
+    if (!mounted.current) return;
+    setSending(false);
+    setUploadProgress(null);
+    if (success) {
+      setInput(''); setAttachment(null); setReply(null); setEditing(null); setEmojiOpen(false);
+      nearBottom.current = true;
+      if (viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight;
+      textarea.current?.focus();
     }
-  },[selectedUser])
+  };
+  const selectImage = async event => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setReadingImage(true);
+    try { const data = await readImage(file); if (mounted.current) setAttachment({ dataUrl: data, name: file.name, size: imageDataSize(data) }); }
+    catch (failure) { toast.error(failure.message); }
+    finally { if (mounted.current) setReadingImage(false); }
+  };
+  const startReply = message => {
+    setEditing(null); setReply(message); setAttachment(null); textarea.current?.focus();
+  };
+  const startEdit = message => {
+    setReply(null); setEditing(message); setAttachment(null); setInput(message.text); textarea.current?.focus();
+  };
+  const cancelContext = () => { if (editing) setInput(''); setEditing(null); setReply(null); };
+  const currentReply = reply ? messages.find(message => message._id === reply._id) || { ...reply, text: '', image: '', isUnavailable: true } : null;
+  const latestOutgoing = [...messages].reverse().find(message => message.senderId === authUser._id && message.kind !== 'system');
+  const receiptMessage = latestOutgoing && messages.at(-1)?._id === latestOutgoing._id ? latestOutgoing : null;
 
+  if (!selectedUser) return <section className="empty-chat">
+    <div className="empty-chat-icon"><Icon name="send" size={48} /></div>
+    <h2>Your messages</h2><p>Send a photo, a hello, or something that made you smile.</p>
+    <button className="primary-button" onClick={onCompose}>Send message</button>
+    <span className="empty-chat-footnote">A little message. A closer connection.</span>
+  </section>;
 
-  useEffect(()=> {
-    if(scrollEnd.current && messages){
-      scrollEnd.current.scrollIntoView({behavior:"smooth"})
-    }
-  },[messages])
-
-    return selectedUser ? (
-        <div className='h-full overflow-scroll relative backdrop-blur-lg'>
-            {/* ------ Header-------*/}
-             <div className='flex items-center gap-3 py-3 mx-4 border-stone-500'>
-                <img src ={selectedUser.profilePic || assets.avatar_icon} alt='' className="w-8 rounded-full"/>
-                <p className='flex-1 text-lg text-white flex items-center gap-2'>
-                    {selectedUser.fullName}
-                    {onlineUsers.includes(selectedUser._id) && <span className="w-2 h-2 
-                    rounded-full bg-green-500"></span>}
-                </p>
-                <img onClick={()=> setSelectedUser(null)} src={assets.arrow_icon} alt="" 
-                className='md:hidden max-w-7'/>
-                <img src={assets.help_icon} alt="" className='max-md:hidden max-w-5'/>
-
-             </div>
-
-             {/*------Chat Area-------*/}
-             <div className='flex flex-col h-[calc(100%-120px)] 
-             overflow-y-scroll p-3 pb-6'>
-                {messages.map((msg, index)=>(
-                    <div key={index} className={`flex items-end gap-2 justify-end ${msg.senderId !== authUser._id && 'flex-row-reverse'}`}>
-                        {msg.image ? (
-                            <img src={msg.image} alt="" className='max-w[230px] border 
-                            border-gray-700 rounded-lg overflow-hidden mb-8'/>
-                        ) : (
-                            <p className={`p-2 max-w-[200px] md:text-sm font-light rounded-lg mb-8 break-all bg-voilet-500/30 text-white ${msg.senderId === authUser._id ? 'rounded-br-none':'rounded-bl-none'}`}>
-                                {msg.text}</p>
-
-                        )}
-                        <div className='text-center text-xs'>
-                            <img src={msg.senderId===  authUser._id ? authUser?.profilePic || assets.avatar_icon : selectedUser?.profilePic || assets.avatar_icon} alt="" className='w-7 rounded-full'/>
-                            <p className='text-gray-500'>{msg.createdAt}</p>
-
-                        </div>
-
-                    </div>
-                ))}
-
-             </div>
-
-{/* ------ Bottom------*/}
-
-<div className='absolute bottom-0 left-0 flex items-center gap-3 p-3'>
-    <div className="flex-1 flex items-center bg-gray-100/12 px-3 rounded-full">
-        <input onChange={(e)=>setInput(e.target.value)} value={input}  onKeyDown={(e)=> e.key === "Enter" ? handleSendMessage(e) : null} type="text" placeholder = "Send a message" 
-        className="flex-1 text-sm p-3 border-none rounded-lg outline-none text-white placeholder-grey-400"/>
-        <input onChange={handleSendImage} type="file" id='image' accept='image/png, image/jpeg' hidden onClick={(e) => handleFileSelect(e)}/>
-        <label htmlFor="image">
-            <img src={assets.gallery_icon} alt="" className="w-5 mr-2 cursor-pointer"/>
-        </label>
+  return <section className={`chat-panel ${disappearingMode !== 'off' ? 'disappearing-chat' : ''}`} inert={inert || undefined} aria-label={`Conversation with ${selectedUser.fullName}`}>
+    <header className="chat-header">
+      <button className="icon-button back-button" aria-label="Back to messages" onClick={() => setSelectedUser(null)}><Icon name="back" /></button>
+      <Avatar user={selectedUser} size={42} online={online} />
+      <div className="chat-person"><h2>{selectedUser.fullName}</h2><span>{typing ? 'Typing…' : online ? 'Active now' : 'Offline'}</span></div>
+      <button className={`icon-button ${disappearingMode !== 'off' ? 'timer-active' : ''}`} aria-label="Disappearing messages" title={`Disappearing messages: ${disappearingOption(disappearingMode).label}`} onClick={() => { if (!showDetails) onToggleDetails(); }}><Icon name="timer" size={23} /></button>
+      <button className={`icon-button ${showDetails ? 'active' : ''}`} aria-label="Conversation details" aria-expanded={showDetails} onClick={onToggleDetails}><Icon name="info" /></button>
+    </header>
+    {disappearingMode !== 'off' && <div className="disappearing-banner"><Icon name="timer" size={17} /><div><strong>Disappearing messages · {disappearingOption(disappearingMode).label}</strong><span>{disappearingOption(disappearingMode).description}</span></div><button onClick={() => { if (!showDetails) onToggleDetails(); }}>Change</button></div>}
+    {connectionStatus !== 'connected' && <div className="connection-banner" role="status">{connectionStatus === 'connecting' ? 'Connecting to live chat…' : 'Live updates disconnected.'}<button onClick={() => socket?.connect()}>Reconnect</button></div>}
+    <div className="message-viewport" ref={viewport} onLoadCapture={() => { if (nearBottom.current && viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight; }} onScroll={() => { const el = viewport.current; nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 100; }}>
+      {hasMore ? <button className="load-older text-button" disabled={loading} onClick={() => { previousHeight.current = viewport.current.scrollHeight; getMessages(peerId, messages[0]?._id); }}>{loading ? 'Loading…' : 'Load earlier messages'}</button>
+        : <div className="conversation-intro"><Avatar user={selectedUser} size={88} /><h2>{selectedUser.fullName}</h2><p>{selectedUser.bio || 'The best conversations start with hello.'}</p><span>QuickChat</span><button onClick={onToggleDetails}>View profile</button></div>}
+      {loading && !messages.length && <div className="inline-state" role="status">Loading messages…</div>}
+      {error && <div className="inline-state"><p>{error}</p><button className="text-button" onClick={() => getMessages(peerId)}>Try again</button></div>}
+      {messages.map((message, index) => <Fragment key={message._id}>
+        {(index === 0 || dateLabel(messages[index - 1].createdAt) !== dateLabel(message.createdAt)) && <div className="date-divider">{dateLabel(message.createdAt)}</div>}
+        <MessageBubble message={message} onReply={startReply} onEdit={startEdit} onViewPhoto={onViewPhoto} />
+      </Fragment>)}
+      {receiptMessage && <div className="read-receipt">{receiptMessage.seen ? 'Seen' : 'Sent'}</div>}
+      {typing && <div className="typing-indicator" role="status" aria-label={`${selectedUser.fullName} is typing`}><Avatar user={selectedUser} size={27} /><span><i /><i /><i /></span></div>}
     </div>
-<img onClick={handleSendMessage} src={assets.send_button} alt="" className="w-7 cursor-pointer"/>
-</div>
-       
-        </div>
-    ) : (
-        <div className ='flex flex-col items-center justify-center
-        gap-2 text-gray-500 bg-white/10 max-md:hidden'>
-            <img src={assets.logo_icon} className='max-w-16' alt=""/>
-            <p className='text-lg font-medium text-white'> Chat anytime, Anywhere</p>
-        </div>
-    )
-};
-export default ChatContainer;
-
-
-
-// {/* ------- Better code ------ */}
-// import React, { useState, useRef } from "react";
-// import assets, { messagesDummyData } from "../assets/assets";
-// import { ChatContext } from '../../context/ChatContext';
-// import { AuthContext } from '../../context/AuthContext';
-// function ChatContainer() {
-//   // ---------- State ----------
-//   const { messages, selectedUser, setSelectedUser, sendMessage, getMessages } = useContext(ChatContext)
-//   const { authUser, onlineUsers} = useContext(AuthContext)
-//   const scrollEnd = useRef()
-//   const [input, setInput] = useState('');
-  
-//   // const [messages, setMessages] = useState(messagesDummyData);
-//   // const [messageText, setMessageText] = useState("");
-//   // const [selectedFile, setSelectedFile] = useState(null);
-
-  
-
-//   // ---------- Handle file select ----------
-//   function handleFileSelect(e) {
-//     const file = e.target.files[0];
-//     if (file) {
-//       const imageUrl = URL.createObjectURL(file); // temporary preview
-//       setSelectedFile(imageUrl);
-//     }
-//   }
-
-//   // ---------- Handle send ----------
-//   function handleSend() {
-//     if (!messageText.trim() && !selectedFile) return;
-
-//     const newMessage = {
-//       senderId: "680f50e4f10f3cd28382ecf9",
-//       text: messageText,
-//       image: selectedFile,
-//       createdAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-//     };
-
-//     setMessages([...messages, newMessage]);
-//     setMessageText("");
-//     setSelectedFile(null);
-//     if (fileInputRef.current) fileInputRef.current.value = null;
-//   }
-
-//   // ---------- Remove selected image ----------
-//   function handleRemoveImage() {
-//     setSelectedFile(null);
-//     if (fileInputRef.current) fileInputRef.current.value = null;
-//   }
-
-//   // ---------- No user selected ----------
-//   if (!selectedUser) {
-//     return (
-//       <div className="flex flex-col items-center justify-center gap-2 text-gray-500 bg-white/10 max-md:hidden h-full">
-//         <img src={assets.logo_icon} className="max-w-16" alt="" />
-//         <p className="text-lg font-medium text-white">Chat anytime, Anywhere</p>
-//       </div>
-//     );
-//   }
-
-//   // ---------- Chat UI ----------
-//   return (
-//     <div className="h-full overflow-hidden relative backdrop-blur-lg flex flex-col">
-//       {/* ------ Header ------- */}
-//       <div className="flex items-center gap-3 py-3 mx-4 border-b border-stone-500">
-//         <img src={assets.profile_martin} alt="" className="w-8 rounded-full" />
-//         <p className="flex-1 text-lg text-white flex items-center gap-2">
-//           {selectedUser?.name || "Martin Johnson"}
-//           <span className="w-2 h-2 rounded-full bg-green-500"></span>
-//         </p>
-//         <img
-//           onClick={() => setSelectedUser(null)}
-//           src={assets.arrow_icon}
-//           alt=""
-//           className="md:hidden w-6 cursor-pointer"
-//         />
-//         <img src={assets.help_icon} alt="" className="max-md:hidden w-5" />
-//       </div>
-
-//       {/* ------ Chat Area ------- */}
-//       <div className="flex-1 overflow-y-auto p-3 pb-28">
-//         {messages.map((msg, index) => (
-//           <div
-//             key={index}
-//             className={`flex items-end gap-2 mb-3 ${
-//               msg.senderId === "680f50e4f10f3cd28382ecf9"
-//                 ? "justify-end"
-//                 : "flex-row-reverse"
-//             }`}
-//           >
-//             {msg.image ? (
-//               <img
-//                 src={msg.image}
-//                 alt=""
-//                 className="max-w-[230px] border border-gray-700 rounded-lg overflow-hidden"
-//               />
-//             ) : (
-//               <p
-//                 className={`p-2 max-w-[200px] md:text-sm font-light rounded-lg break-all text-white ${
-//                   msg.senderId === "680f50e4f10f3cd28382ecf9"
-//                     ? "bg-violet-500/30 rounded-br-none"
-//                     : "bg-gray-700/30 rounded-bl-none"
-//                 }`}
-//               >
-//                 {msg.text}
-//               </p>
-//             )}
-//             <div className="text-center text-xs text-gray-400">
-//               <img
-//                 src={
-//                   msg.senderId === "680f50e4f10f3cd28382ecf9"
-//                     ? assets.avtar_icon
-//                     : assets.profile_martin
-//                 }
-//                 alt=""
-//                 className="w-7 rounded-full"
-//               />
-//               <p>{msg.createdAt}</p>
-//             </div>
-//           </div>
-//         ))}
-//       </div>
-
-//       {/* ------ Image Preview before sending ------ */}
-//       {selectedFile && (
-//         <div className="absolute bottom-16 left-0 w-full flex justify-center">
-//           <div className="relative inline-block">
-//             <img
-//               src={selectedFile}
-//               alt="Preview"
-//               className="w-32 h-32 object-cover rounded-lg border border-gray-500 shadow-md"
-//             />
-//             <button
-//               onClick={handleRemoveImage}
-//               className="absolute -top-2 -right-2 bg-red-600 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs"
-//             >
-//               ✕
-//             </button>
-//           </div>
-//         </div>
-//       )}
-
-//       {/* ------ Bottom Input Area ------ */}
-//       <div className="absolute bottom-0 left-0 flex items-center gap-3 p-3 w-full bg-black/40 backdrop-blur-md">
-//         <div className="flex-1 flex items-center bg-gray-100/10 px-3 rounded-full">
-//           <input
-//             type="text"
-//             placeholder="Send a message"
-//             value={messageText}
-//             onChange={(e) => setMessageText(e.target.value)}
-//             className="flex-1 text-sm p-3 border-none rounded-lg outline-none text-white placeholder-gray-400 bg-transparent"
-//           />
-
-//           <input
-//             type="file"
-//             id="image"
-//             accept="image/png, image/jpeg"
-//             hidden
-//             ref={fileInputRef}
-//             onChange={handleFileSelect}
-//           />
-//           <label htmlFor="image">
-//             <img
-//               src={assets.gallery_icon}
-//               alt=""
-//               className="w-5 mr-2 cursor-pointer"
-//             />
-//           </label>
-//         </div>
-
-//         <img
-//           src={assets.send_button}
-//           alt=""
-//           className="w-7 cursor-pointer"
-//           onClick={handleSend}
-//         />
-//       </div>
-//     </div>
-//   );
-// }
-
-// export default ChatContainer;
+    <div className="composer-area">
+      {(currentReply || editing) && <div className="composer-context"><Icon name={editing ? 'edit' : 'reply'} size={18} /><div><strong>{editing ? 'Edit message' : `Replying to ${currentReply.senderId === authUser._id ? 'yourself' : selectedUser.fullName}`}</strong><p>{editing ? 'You can edit for 15 minutes after sending.' : currentReply.isUnavailable ? 'Message disappeared' : currentReply.isUnsent ? 'Message unsent' : currentReply.text || 'Photo'}</p></div><button className="icon-button" aria-label="Cancel reply or edit" disabled={sending} onClick={cancelContext}><Icon name="close" size={18} /></button></div>}
+      {attachment && <div className="attachment-preview"><img src={attachment.dataUrl} alt="Photo ready to send" /><div><strong>{attachment.name}</strong><span>{formatFileSize(attachment.size)} · Ready to send</span></div><button className="icon-button" disabled={sending} aria-label="Remove photo" onClick={() => setAttachment(null)}><Icon name="close" size={18} /></button></div>}
+      {uploadProgress !== null && <div className="upload-status" role="status"><progress value={uploadProgress} max="100" aria-label="Photo upload progress" /><span>{uploadProgress < 100 ? `Uploading photo… ${uploadProgress}%` : 'Finishing upload…'}</span></div>}
+      {emojiOpen && <div className="composer-emojis">{[...REACTIONS, '😊', '👋', '✨', '🎉', '💜', '🥰'].map(emoji => <button key={emoji} disabled={sending} onClick={() => { changeInput((input + emoji).slice(0, 4000)); textarea.current?.focus(); }}>{emoji}</button>)}</div>}
+      <form className="composer" onSubmit={send}>
+        <button type="button" className="icon-button" disabled={sending} aria-label="Choose emoji" aria-expanded={emojiOpen} onClick={() => setEmojiOpen(value => !value)}><Icon name="smile" size={25} /></button>
+        <textarea ref={textarea} rows={1} value={input} maxLength={4000} disabled={sending} aria-label={editing ? 'Edit message' : 'Message'} placeholder={editing ? 'Edit your message…' : 'Message…'} onChange={event => changeInput(event.target.value)} onBlur={stopTyping} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send(); } if (event.key === 'Escape') { cancelContext(); setEmojiOpen(false); } }} />
+        <input type="file" hidden ref={fileInput} accept="image/png,image/jpeg,image/webp,image/gif" onChange={selectImage} />
+        {!editing && <button type="button" className="icon-button" disabled={sending || readingImage} aria-label="Attach photo" title="Send a photo up to 10 MB" onClick={() => fileInput.current?.click()}><Icon name="image" /></button>}
+        {(input.trim() || attachment || editing) ? <button type="submit" className="send-text" disabled={sending || readingImage || (editing && !input.trim())}>{sending ? 'Sending…' : editing ? 'Save' : 'Send'}</button>
+: <button type="button" className="icon-button" disabled={sending || readingImage} aria-label="Insert a heart" onClick={() => { setInput('❤️'); textarea.current?.focus(); }}><Icon name="heart" /></button>}
+      </form>
+      <span className={`composer-hint ${readingImage ? 'is-preparing' : ''}`} role={readingImage ? 'status' : undefined}>{readingImage ? 'Preparing photo…' : 'Enter to send · Shift + Enter for a new line'}</span>
+    </div>
+  </section>;
+}

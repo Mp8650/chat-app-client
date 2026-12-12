@@ -1,87 +1,36 @@
-import React,{useContext,useState} from 'react';
-import assets from '../assets/assets';
-import { AuthContext } from '../../context/AuthContext'
-function LoginPage() {
+import { useContext, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { AuthContext } from '../../context/AuthContext';
+import Icon from '../components/Icon';
+import PasswordField from '../components/PasswordField';
+import AuthLayout from '../components/AuthLayout';
 
-    const [currState, setCurrState]=useState("Sign up");
-    const [fullName, setFullName]= useState("");
-    const [email, setEmail] = useState("");
-    const [password,setPassword]= useState("");
-    const [bio,setBio] = useState("");
-    const [isDataSubmitted,setIsDataSubmitted]= useState(false);
-
-    const { login } = useContext(AuthContext)
-
-const onSubmitHandler = (event)=>{
-    event.preventDefault();
-
-    if(currState === 'Sign up' && !isDataSubmitted) {
-        setIsDataSubmitted(true)
-        return;
-    }
-
-    login(currState === "Sign up" ? 'signup' : 'login' , {fullName , email, password, bio})
-}
-
-  return (
-    <div className='min-h-screen bg-cover bg-center flex items-center justify-center gap-8 sm:justify-evenly max-sm:flex-col backdrop-blur-2xl'>
-       <img src={assets.logo_big} alt='' className="w-[min(30vw,250px)]"/>
-       {/* ---------right-------- */}
-       <form onSubmit={onSubmitHandler} 
-       className="border-2 bg-white/8 text-white border-gray-500 p-6 flex flex-col gap-6 rounded-lg shadow-lg">
-       <h2 className="font-medium text-2xl flex justify-between items-center">
-       {currState}
-       {isDataSubmitted &&  <img onClick={()=>setIsDataSubmitted(false) } src={assets.arrow_icon} alt=''className="w-5 cursor-pointer"/>}
-       </h2>
-
-       {currState === "Sign up" && !isDataSubmitted && (
-         <input onChange={(e)=>setFullName(e.target.value)} value={fullName} type="text" className="p-2 border border-gray-500 rounded-md
-       focus:outline-none" placeholder='full Name' required/>
-       )}
-       {!isDataSubmitted && (
-        <>
-        <input onChange = {(e)=> setEmail(e.target.value)} value={email}
-        type="email" placeholder='Email Address' required className='p-2 border border-gray-500 
-        rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500' />
-        
-        <input onChange = {(e)=> setPassword(e.target.value)} value={password}
-        type="password" placeholder='Password' required className='p-2 border border-gray-500 
-        rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500' />
-        </>
-       )}
-
-       {
-        currState === "Sign up"  && isDataSubmitted && (
-            <textarea onChange={(e)=> setBio(e.target.value)} value ={bio}
-            rows ={4} className = 'p-2 border-gray-500 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500' 
-            placeholder='provide a short bio...' required></textarea>
-        )
-       }
-
-       <button type="submit" className='py-3 bg-gradient-to-r from-purple-400 to-violet-600 text-white rounded-md cursor-pointer'>
-        {currState === "Sign up" ? "Create Account" : "Login Now"}
-       </button>
-      
-      <div className='flex items-center gap-2 text-sm text-gray-500'>
-        <input type="checkbox"/>
-        <p>Agree to the terms of use & privacy policy.</p>
-      </div>
-
-      <div className="flex flex-col gap-2">
-        {currState === "Sign up" ? (
-            <p>Aready have an account ? <span onClick={()=>{setCurrState("Login"); setIsDataSubmitted(false)}}
-            className='font-medium text-violet-500 cursor-pointer'>Login here</span> </p>
-        ): (
-            <p className="text-sm text-gray-600">Create an account <span onClick={()=>setCurrState("Sign up")}
-            className='font-medium text-violet-500 cursor-pointer'>Click here</span></p>
-        )
-    }
-
-      </div>
-
+export default function LoginPage() {
+  const { login } = useContext(AuthContext);
+  const [signup, setSignup] = useState(false);
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [bio, setBio] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async event => {
+    event.preventDefault(); setBusy(true);
+    await login(signup ? 'signup' : 'login', { fullName, email, password, bio });
+    setBusy(false);
+  };
+  return <AuthLayout>
+    <form className="auth-form" onSubmit={submit}>
+      <div className="auth-form-icon"><Icon name="message" size={28} /></div>
+      <h2>{signup ? 'Find your people.' : 'Welcome back.'}</h2>
+      <p>{signup ? 'Create an account to start your next conversation.' : 'Your conversations are waiting for you.'}</p>
+      {signup && <label>Full name<input value={fullName} onChange={event => setFullName(event.target.value)} maxLength={80} autoComplete="name" required /></label>}
+      <label>Email<input type="email" value={email} onChange={event => setEmail(event.target.value)} autoComplete="email" required /></label>
+      <PasswordField key={signup ? 'signup' : 'login'} id="login-password" value={password} onChange={event => setPassword(event.target.value)} minLength={signup ? 6 : undefined} autoComplete={signup ? 'new-password' : 'current-password'} required />
+      {!signup && <Link className="forgot-password-link" to="/forgot-password" state={{ email }}>Forgot password?</Link>}
+      {signup && <label>About you <span className="optional">optional</span><textarea value={bio} onChange={event => setBio(event.target.value)} maxLength={300} rows={2} placeholder="A little something about yourself" /></label>}
+      <button className="primary-button" disabled={busy}>{busy ? 'Please wait…' : signup ? 'Create account' : 'Log in'}<Icon name="send" size={17} /></button>
+      <div className="auth-switch">{signup ? 'Already have an account?' : 'New to QuickChat?'}<button type="button" disabled={busy} onClick={() => { setSignup(value => !value); setPassword(''); }}>{signup ? 'Log in' : 'Sign up'}</button></div>
+      <small className="auth-note">Your space for real conversations.</small>
     </form>
-    </div>
-);
+  </AuthLayout>;
 }
-
-export default LoginPage;

@@ -6,6 +6,9 @@ import { ChatProvider } from '../context/ChatContext.jsx'
 
 import './index.css';
 import App from './App.jsx';
+import { registerServiceWorker } from './lib/registerServiceWorker.js';
+
+registerServiceWorker();
 
 createRoot(document.getElementById('root')).render(
   <BrowserRouter>
