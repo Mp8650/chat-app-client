@@ -41,7 +41,7 @@ export default function HomePage() {
     <Sidebar compose={compose} setCompose={setCompose} inert={modalDetails} />
     <ChatContainer key={selectedUser?._id || 'empty'} showDetails={showDetails} onToggleDetails={toggleDetails} onCompose={() => setCompose(true)} onViewPhoto={viewPhoto} inert={modalDetails} />
     {modalDetails && <div className="details-backdrop" onClick={closeDetails} aria-hidden="true" />}
-    {selectedUser && showDetails && <RightSidebar onClose={closeDetails} onViewPhoto={viewPhoto} modal={modalDetails} />}
+    {selectedUser && showDetails && <RightSidebar key={peerId} onClose={closeDetails} onViewPhoto={viewPhoto} modal={modalDetails} />}
     {photo && <PhotoViewer photo={photo} photos={photos} onSelect={viewPhoto} onClose={closePhoto} sender={photo.senderId === authUser._id ? authUser : selectedUser} />}
   </main>;
 }

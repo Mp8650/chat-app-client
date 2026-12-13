@@ -7,8 +7,10 @@ import Icon from './Icon';
 import { DISAPPEARING_OPTIONS } from '../lib/chat';
 
 export default function RightSidebar({ onClose, onViewPhoto, modal = false }) {
-  const { selectedUser, messages, hasMore, disappearingMode, settingsLoaded, updateDisappearingMode } = useContext(ChatContext);
+  const { selectedUser, messages, hasMore, disappearingMode, settingsLoaded, updateDisappearingMode, connectionAction } = useContext(ChatContext);
   const [saving, setSaving] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const panel = useRef(null);
   const closeButton = useRef(null);
   useEffect(() => {
@@ -45,6 +47,10 @@ export default function RightSidebar({ onClose, onViewPhoto, modal = false }) {
     </div>
     <div className="details-section"><h3>Shared photos<span>{images.length}</span></h3>{hasMore && <p className="muted-text">Load earlier messages to see older photos.</p>}
       {images.length ? <div className="media-grid">{images.map(message => <button type="button" className="photo-thumbnail" aria-label="View shared photo" key={message._id} onClick={() => onViewPhoto(message._id)}><img src={mediaUrl(message.image)} alt="Shared photo" loading="lazy" /></button>)}</div> : <div className="media-empty"><Icon name="image" size={28} /><p>Photos you share will appear here.</p></div>}
+    </div>
+    <div className="details-section remove-connection">
+      <h3>Connection</h3>
+      {confirmRemove ? <div role="group" aria-label="Confirm removing connection"><p>Remove {selectedUser.fullName}? Neither of you can chat until you connect again. Saved history will be available if you reconnect.</p><div className="connection-actions"><button className="connection-button danger" disabled={removing} onClick={async () => { setRemoving(true); await connectionAction('remove', selectedUser); setRemoving(false); }}>{removing ? 'Removing…' : 'Remove connection'}</button><button className="connection-button secondary" disabled={removing} onClick={() => setConfirmRemove(false)}>Keep connection</button></div></div> : <button className="connection-button secondary danger-text" onClick={() => setConfirmRemove(true)}>Remove connection</button>}
     </div>
     <div className="details-tip"><Icon name="heart" size={18} /><p>Double-click a message to react with a heart. Open its options for more reactions.</p></div>
   </aside>;

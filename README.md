@@ -40,11 +40,17 @@ The normal server uses the persistent `chat-app` MongoDB database and does not c
 1. Start `npm.cmd start` in `chat-app-server` and `npm.cmd run dev` in `chat-app-client`.
 2. Open `http://127.0.0.1:5173` and select **Sign up**. Choose your own name, email, and password.
 3. Open an incognito window or another browser and sign up with a second account. Separate windows in the same browser profile share a login; use incognito or a different browser for the second account.
-4. Select the other account in the inbox and send messages. Accounts and conversations remain after a server restart.
+4. Open **Find people**, search the second account's profile name, and choose **Connect**. In the second browser, open **Requests** and choose **Accept**. Both people now appear in each other's **Chats** tab and can send messages. Accounts, requests, connections, and conversations remain after a server restart.
 
-An empty database shows no people until another account signs up. Refresh the inbox if the second account has just registered. Old demo sessions are signed out automatically because the regular server uses its own secret. Photos use local server storage by default, with no Cloudinary account required.
+The Chats tab shows only accepted connections. Existing accounts also need to request and accept a connection before accessing earlier chats. Old demo sessions are signed out automatically because the regular server uses its own secret. Photos use local server storage by default, with no Cloudinary account required.
 
 Automated tests create synthetic users only inside separate disposable test databases; they do not populate the running app.
+
+## Connect, accept, and remove
+
+Use **Find people** to search a profile name and send a connection request. **Requests** separates incoming and sent requests; incoming requests can be accepted or declined, and outgoing requests can be cancelled. The received-request badge updates live across tabs. The recipient must accept a connection before the server permits chatting; sending a request alone does not enable messages.
+
+To remove someone, open their chat, choose **Conversation details → Remove connection**, and confirm. Both screens close the chat, including an open photo viewer. Neither person can access the chat or send new messages until a new request is accepted. Saved messages remain in MongoDB and return on reconnection; disappearing messages retain their timers. Online status and typing are visible only to accepted connections.
 
 ## Password visibility and recovery
 
@@ -75,7 +81,8 @@ The original app had working account creation, login, text/image messaging, and 
 
 ## Available interactions
 
-- Search registered people, start a conversation, filter unread chats, and see last-message previews.
+- Find people by profile name, request/accept/decline/cancel connections, and remove connected people from chat details.
+- Chat only with accepted connections, filter unread chats, and see last-message previews.
 - See online status and typing indicators; unread badges synchronize across tabs.
 - Send text, Unicode emoji, and PNG/JPEG/WebP/GIF photos up to 10 MB.
 - Larger still photos are resized to at most 2048 pixels per side and compressed when that reduces their size; transparency is preserved and GIF animation stays intact. Preview the filename and upload size, remove a photo, and see upload progress. Failed sends retain the draft and selected photo.
@@ -116,9 +123,9 @@ Client tests cover merging HTTP/socket updates, receipt preservation, late histo
 
 ## Remaining scope
 
-This is the first direct-message update. Group chats, voice/video calls, voice recordings, GIF search, message requests, blocking/reporting, pinned chats, themes, scheduling, push notifications, and privacy preferences remain separate work.
+Group chats, voice/video calls, voice recordings, GIF search, blocking/reporting, pinned chats, themes, scheduling, push notifications, and privacy preferences remain separate work.
 
-The current app has no follow/contact graph, so search and the inbox directory expose registered people. Shared photos show messages loaded in the current thread; load earlier history to see older photos. Unsend removes content from chat responses and the interface but does not revoke an already shared image URL.
+Profile-name search can discover registered people; only accepted connections appear in the inbox and can chat. Shared photos show messages loaded in the current thread; load earlier history to see older photos. Unsend removes content from chat responses and the interface but does not revoke an already shared image URL.
 
 Before an internet deployment, add authentication/upload rate limiting, abuse controls, and a media retention policy. Preserve and back up local uploads, or select Cloudinary and configure its credentials. Automated tests cover local upload delivery, limits, deletion, and simulated provider failure.
 
